@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
+import "@openzeppelin/contracts/access/Ownable.sol";
+
 import "./DestinationSwapBase.sol";
 import "../common/utils/AtomicSwapUtils.sol";
 import "../interfaces/IL1AtomicSwapStakeManager.sol";
@@ -15,7 +17,7 @@ import "../AtomicSwapStorage.sol";
 import "../common/utils/BridgeMessengerLib.sol";
 import "../common/utils/ChunkReportLib.sol";
 
-contract DestinationSwapDisputeManager is DestinationSwapBase, IL2XlpPenalizer {
+contract DestinationSwapDisputeManager is DestinationSwapBase, IL2XlpPenalizer, Ownable {
     using AtomicSwapUtils for AtomicSwapVoucher;
     using EnumerableMap for EnumerableMap.AddressToAddressMap;
 
@@ -23,15 +25,22 @@ contract DestinationSwapDisputeManager is DestinationSwapBase, IL2XlpPenalizer {
         return keccak256(abi.encode(l2XlpAddressToSlash, origChainId, destChainId, disputeType));
     }
 
-    constructor (address _l2Connector, address _l1Connector, address _entryPoint, uint256 l1SlashGasLimit)
+    constructor (
+        address _l2Connector,
+        address _l1Connector,
+        address _entryPoint,
+        uint256 l1SlashGasLimit,
+        address owner
+    )
         DestinationSwapBase(_entryPoint, l1SlashGasLimit)
+        Ownable(owner)
     {
         l2Connector = IL2Bridge(_l2Connector);
         l1Connector = _l1Connector;
     }
 
     /// @inheritdoc IL2XlpPenalizer
-    function accuseFalseVoucherOverride(AtomicSwapVoucherRequest[] calldata voucherRequests, AtomicSwapVoucher[] calldata voucherOverrides, address payable l1Beneficiary) public override {
+    function accuseFalseVoucherOverride(AtomicSwapVoucherRequest[] calldata voucherRequests, AtomicSwapVoucher[] calldata voucherOverrides, address payable l1Beneficiary) public override onlyOwner {
         require(
             voucherRequests.length == voucherOverrides.length && voucherRequests.length > 0,
             InvalidLength("requests/overrides", voucherRequests.length, voucherOverrides.length)
@@ -87,7 +96,7 @@ contract DestinationSwapDisputeManager is DestinationSwapBase, IL2XlpPenalizer {
     }
 
     /// @inheritdoc IL2XlpPenalizer
-    function proveVoucherSpent(AtomicSwapVoucherRequest[] calldata voucherRequests, AtomicSwapVoucher[] calldata vouchers, address payable l1Beneficiary, address l2XlpAddressToSlash) public override {
+    function proveVoucherSpent(AtomicSwapVoucherRequest[] calldata voucherRequests, AtomicSwapVoucher[] calldata vouchers, address payable l1Beneficiary, address l2XlpAddressToSlash) public override onlyOwner {
         require(
             voucherRequests.length == vouchers.length && voucherRequests.length > 0,
             InvalidLength("requests/vouchers", voucherRequests.length, vouchers.length)
@@ -145,7 +154,7 @@ contract DestinationSwapDisputeManager is DestinationSwapBase, IL2XlpPenalizer {
         uint256 nonce,
         bytes32 committedRequestIdsHash,
         uint256 committedVoucherCount
-    ) public override {
+    ) public override onlyOwner {
         require(voucherRequests.length == vouchers.length && voucherRequests.length > 0, InvalidLength("requests/vouchers", voucherRequests.length, vouchers.length));
 
         address l2XlpAddressToSlash = vouchers[0].originationXlpAddress;

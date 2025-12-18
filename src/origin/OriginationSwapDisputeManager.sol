@@ -2,6 +2,7 @@
 pragma solidity ^0.8.28;
 
 import "@account-abstraction/contracts/core/Helpers.sol";
+import "@openzeppelin/contracts/access/Ownable.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import "../AtomicSwapStorage.sol";
@@ -19,7 +20,7 @@ import "../types/ReportLegs.sol";
 import "../types/SlashOutput.sol";
 import "./OriginSwapBase.sol";
 
-contract OriginationSwapDisputeManager is OriginSwapBase, IL2XlpDisputeManager {
+contract OriginationSwapDisputeManager is OriginSwapBase, IL2XlpDisputeManager, Ownable {
     using AssetUtils for Asset;
     using AtomicSwapUtils for AtomicSwapVoucher;
     using AtomicSwapUtils for AtomicSwapVoucherRequest;
@@ -34,7 +35,8 @@ contract OriginationSwapDisputeManager is OriginSwapBase, IL2XlpDisputeManager {
         uint256 _voucherMinExpirationTime,
         uint256 _disputeBondPercent,
         uint256 _flatNativeBond,
-        uint256 l1DisputeGasLimit
+        uint256 l1DisputeGasLimit,
+        address owner
     )
         OriginSwapBase(
             _voucherUnlockDelay,
@@ -45,6 +47,7 @@ contract OriginationSwapDisputeManager is OriginSwapBase, IL2XlpDisputeManager {
             _flatNativeBond,
             l1DisputeGasLimit
         )
+        Ownable(owner)
     {
         l2Connector = IL2Bridge(_l2Connector);
         l1Connector = _l1Connector;
@@ -83,7 +86,7 @@ contract OriginationSwapDisputeManager is OriginSwapBase, IL2XlpDisputeManager {
         uint256 nonce,
         bytes32 committedRequestIdsHash,
         uint256 committedVoucherCount
-    ) external payable override {
+    ) external payable override onlyOwner {
         bytes32 reportId = _processInsolvencyDisputeChunk(
             disputeVouchers,
             l2XlpAddressToSlash,
@@ -107,12 +110,12 @@ contract OriginationSwapDisputeManager is OriginSwapBase, IL2XlpDisputeManager {
     }
 
     /// @inheritdoc IL2XlpDisputeManager
-    function disputeVoucherOverride(DisputeVoucher[] calldata disputeVouchers, address l2XlpAddressToSlash, address payable l1Beneficiary) external payable override {
+    function disputeVoucherOverride(DisputeVoucher[] calldata disputeVouchers, address l2XlpAddressToSlash, address payable l1Beneficiary) external payable override onlyOwner {
         _initiateDisputeWithBond(disputeVouchers, l2XlpAddressToSlash, l1Beneficiary, DisputeType.VOUCHER_OVERRIDE);
     }
 
     /// @inheritdoc IL2XlpDisputeManager
-    function disputeXlpUnspentVoucherClaim(DisputeVoucher[] calldata disputeVouchers, address payable l1Beneficiary) external payable override {
+    function disputeXlpUnspentVoucherClaim(DisputeVoucher[] calldata disputeVouchers, address payable l1Beneficiary) external payable override onlyOwner {
         require(disputeVouchers.length > 0, InvalidLength("No disputed vouchers", 0, disputeVouchers.length));
         bytes32 firstId = disputeVouchers[0].voucherRequest.getVoucherRequestId();
         AtomicSwapMetadata storage firstMetadata = outgoingAtomicSwaps[firstId];
@@ -361,7 +364,7 @@ contract OriginationSwapDisputeManager is OriginSwapBase, IL2XlpDisputeManager {
     }
 
     /// @inheritdoc IL2XlpDisputeManager
-    function reportJustifiedDisputeRequests(bytes32 reportId, bytes32[] calldata requestIds) external override {
+    function reportJustifiedDisputeRequests(bytes32 reportId, bytes32[] calldata requestIds) external override onlyOwner {
         require(requestIds.length > 0, InvalidLength("No penalized vouchers", 0, requestIds.length));
         bytes32 requestIdsHash = _requestIdsHashByReportId[reportId];
         require(requestIdsHash != bytes32(0), InvalidReportId(bytes32(0), reportId));
@@ -592,7 +595,7 @@ contract OriginationSwapDisputeManager is OriginSwapBase, IL2XlpDisputeManager {
 
     /// @notice After L1 slashing, a disputer can withdraw both the dispute bond and the override bond for vouchers it currently owns.
     /// @dev This implements: justified dispute → both bonds go to the disputer.
-    function withdrawDisputeBonds(bytes32[] calldata requestIds) external override {
+    function withdrawDisputeBonds(bytes32[] calldata requestIds) external override onlyOwner {
         for (uint256 i = 0; i < requestIds.length; i++) {
             AtomicSwapMetadata storage metadata = outgoingAtomicSwaps[requestIds[i]];
             require(metadata.core.status == AtomicSwapStatus.PENALIZED, InvalidSwapStatus(requestIds[i], metadata.core.status, AtomicSwapStatus.PENALIZED));

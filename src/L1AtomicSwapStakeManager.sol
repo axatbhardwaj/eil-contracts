@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
+
 import "@openzeppelin/contracts/access/Ownable.sol";
+import "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
+import "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 
 import "./bridges/IL1Bridge.sol";
 import "./common/Errors.sol";
@@ -17,6 +20,9 @@ import "./types/StakeManagerStructs.sol";
 import "./types/XlpInsolvencyPool.sol";
 
 contract L1AtomicSwapStakeManager is IL1AtomicSwapStakeManager, Ownable {
+    using MessageHashUtils for bytes;
+    using ECDSA for bytes32;
+
     struct Config {
         uint256 claimDelay;
         uint256 destBeforeOriginMinGap;
@@ -94,7 +100,8 @@ contract L1AtomicSwapStakeManager is IL1AtomicSwapStakeManager, Ownable {
     }
 
     /// @inheritdoc IL1AtomicSwapStakeManager
-    function addChainsInfo(uint256[] calldata chainIds, ChainInfo[] calldata chainsInfo) public payable {
+    function addChainsInfo(uint256[] calldata chainIds, ChainInfo[] calldata chainsInfo, bytes calldata ownerSignature) public payable {
+        _verifyOwnerSignature(chainIds, chainsInfo, ownerSignature);
         require(
             chainIds.length == chainsInfo.length,
             InvalidLength("chainIds/chainsInfo", chainIds.length, chainsInfo.length)
@@ -111,6 +118,18 @@ contract L1AtomicSwapStakeManager is IL1AtomicSwapStakeManager, Ownable {
             ChainLimitReached(msg.sender, MAX_CHAINS_PER_XLP, xlpChainIds[msg.sender].length)
         );
         emit StakeLocked(msg.sender, chainIds, msg.value);
+    }
+
+    function _verifyOwnerSignature(uint256[] calldata chainIds, ChainInfo[] calldata chainsInfo, bytes calldata ownerSignature) internal {
+        address _owner = owner();
+        if (_owner == address(0)){
+            return;
+        }
+        bytes memory rawMessage = abi.encode(chainIds, chainsInfo);
+        bytes32 messageHash = rawMessage.toEthSignedMessageHash();
+        (address recovered, ECDSA.RecoverError err, bytes32 errArg) = messageHash.tryRecoverCalldata(ownerSignature);
+        require(err == ECDSA.RecoverError.NoError, "Owner signature recovery error!");
+        require(recovered == _owner, "Invalid owner address signature!");
     }
 
     /// @inheritdoc IL1AtomicSwapStakeManager
@@ -336,7 +355,7 @@ contract L1AtomicSwapStakeManager is IL1AtomicSwapStakeManager, Ownable {
         uint256 destinationChainId,
         DisputeType disputeType,
         SlashShareRole role
-    ) external {
+    ) external onlyOwner {
         if (disputeType == DisputeType.INSOLVENT_XLP) {
             _claimInsolvencyShare(l1XlpAddress, originationChainId, destinationChainId, role);
             return;

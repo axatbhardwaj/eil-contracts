@@ -131,7 +131,8 @@ interface IL1AtomicSwapStakeManager {
     /// @notice Adds chain information for supported chains.
     /// @param chainIds Array of chain IDs to add.
     /// @param chainsInfo Array of chain information corresponding to each chain ID.
-    function addChainsInfo(uint256[] calldata chainIds, ChainInfo[] calldata chainsInfo) external payable;
+    /// @param ownerSignature Signature of the L1 admin account if it is set to a non-zero address.
+    function addChainsInfo(uint256[] calldata chainIds, ChainInfo[] calldata chainsInfo, bytes calldata ownerSignature) external payable;
 
     /// @notice Retrieves stake information for a xlp.
     /// @param xlp The xlp's address.
