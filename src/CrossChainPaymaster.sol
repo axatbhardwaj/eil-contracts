@@ -6,6 +6,8 @@ import "@account-abstraction/contracts/core/Helpers.sol";
 import "@account-abstraction/contracts/core/UserOperationLib.sol";
 
 import "@openzeppelin/contracts/proxy/Proxy.sol";
+import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 
 import "./L2XlpRegistry.sol";
@@ -22,12 +24,15 @@ import "./types/Enums.sol";
 
 contract  CrossChainPaymaster is L2XlpRegistry, DestinationSwapManager, BasePaymaster, Proxy {
     using MessageHashUtils for bytes;
+    using SafeERC20 for IERC20;
     uint256 public immutable POST_OP_GAS_COST;
     using TStoreLib for TStoreBytes;
 
     mapping(bytes32 => TStoreBytes) private _sessionData;
 
     address internal immutable originSwapModule;
+    /// @notice ERC-20 token used for fee collection in postOp (e.g. USDC). Zero disables collection.
+    IERC20 public immutable feeToken;
 
     constructor(
         IEntryPoint _entryPoint,
@@ -38,7 +43,8 @@ contract  CrossChainPaymaster is L2XlpRegistry, DestinationSwapManager, BasePaym
         uint256 _destinationL1SlashGasLimit,
         address _destinationDisputeModule,
         address _originSwapModule,
-        address _owner
+        address _owner,
+        address _feeToken
     )
         DestinationSwapManager(
             address(_entryPoint),
@@ -52,6 +58,7 @@ contract  CrossChainPaymaster is L2XlpRegistry, DestinationSwapManager, BasePaym
         l1Connector = _l1Connector;
         l1StakeManager = _l1StakeManager;
         originSwapModule = _originSwapModule;
+        feeToken = IERC20(_feeToken);
     }
 
     // any method not implemented by this contract will be delegated to the OriginSwapManager
@@ -82,7 +89,7 @@ contract  CrossChainPaymaster is L2XlpRegistry, DestinationSwapManager, BasePaym
         require(maxCost <= vouchers[0].voucherRequestDest.maxUserOpCost, InsufficientMaxUserOpCost(maxCost, vouchers[0].voucherRequestDest.maxUserOpCost));
         _preChargeXlpGas(vouchers[0].originationXlpAddress, vouchers[0].voucherRequestDest.maxUserOpCost);
 
-        context = abi.encode(vouchers[0].originationXlpAddress, vouchers[0].voucherRequestDest.maxUserOpCost);
+        context = abi.encode(vouchers[0].originationXlpAddress, vouchers[0].voucherRequestDest.maxUserOpCost, userOp.sender);
 
         bool sigFailed = false;
         for (uint256 i = 0; i < vouchers.length; i++) {
@@ -159,9 +166,21 @@ contract  CrossChainPaymaster is L2XlpRegistry, DestinationSwapManager, BasePaym
         uint256 actualGasCost,
         uint256 actualUserOpFeePerGas
     ) internal override {
-        (address l2XlpAddress, uint256 maxUserOpCost) = abi.decode(context, (address, uint256));
+        (address l2XlpAddress, uint256 maxUserOpCost, address sender) = abi.decode(context, (address, uint256, address));
         uint256 actualGasCostWithPost = actualGasCost + POST_OP_GAS_COST * actualUserOpFeePerGas;
         _refundExtraGas(l2XlpAddress, maxUserOpCost, actualGasCostWithPost);
+
+        // Collect ERC-20 fee from account using allowance set during execution
+        if (address(feeToken) != address(0)) {
+            uint256 allowance = feeToken.allowance(sender, address(this));
+            if (allowance > 0) {
+                uint256 balance = feeToken.balanceOf(sender);
+                uint256 toCollect = allowance < balance ? allowance : balance;
+                if (toCollect > 0) {
+                    feeToken.safeTransferFrom(sender, address(this), toCollect);
+                }
+            }
+        }
     }
 
     function getSessionData() external view returns (bytes memory) {
